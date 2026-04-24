@@ -1,0 +1,37 @@
+{% extends 'chat/base.html' %}
+
+{% block content %}
+<div class="row justify-content-center align-items-center flex-grow-1">
+    <div class="col-md-6 col-lg-4">
+        <div class="card p-4 shadow-sm" style="background-color: white; border-radius: 10px;">
+            <h2 class="text-center mb-4" style="font-family: 'Work Sans', sans-serif;">Message-App</h2>
+            
+            {% if error %}
+            <div class="alert alert-danger" role="alert">
+                {{ error }}
+            </div>
+            {% endif %}
+
+            <form method="POST">
+                {% csrf_token %}
+                <div class="mb-3">
+                    <label for="name" class="form-label">Name <span class="text-danger">*</span></label>
+                    <input type="text" class="form-control" id="name" name="name" placeholder="Enter Your Name" required>
+                </div>
+                <div class="mb-3">
+                    <label for="email" class="form-label">Email address <span class="text-danger">*</span></label>
+                    <input type="email" class="form-control" id="email" name="email" placeholder="Enter Your Email Address" required>
+                </div>
+                <div class="mb-3">
+                    <label for="password" class="form-label">Password <span class="text-danger">*</span></label>
+                    <input type="password" class="form-control" id="password" name="password" placeholder="Enter Password" required>
+                </div>
+                <button type="submit" class="btn btn-primary w-100" style="background-color: #3182CE;">Sign Up</button>
+                <div class="text-center mt-3">
+                    <span>Already have an account? <a href="{% url 'login' %}">Login</a></span>
+                </div>
+            </form>
+        </div>
+    </div>
+</div>
+{% endblock %}

@@ -1,0 +1,363 @@
+{% extends 'chat/base.html' %}
+
+{% block content %}
+<style>
+    .chat-container { height: 90vh; }
+    .chat-list, .chat-box { background-color: white; border-radius: 10px; height: 100%; display: flex; flex-direction: column; overflow: hidden; }
+    .chat-list { border-right: 1px solid #ddd; }
+    .chat-header { background-color: #f8f9fa; padding: 15px; border-bottom: 1px solid #ddd; display: flex; justify-content: space-between; align-items: center; }
+    .chat-items { flex-grow: 1; overflow-y: auto; padding: 10px; }
+    .chat-item { padding: 10px; border-bottom: 1px solid #f1f1f1; cursor: pointer; display: flex; align-items: center; }
+    .chat-item:hover { background-color: #f8f9fa; }
+    .chat-item.active { background-color: #e2e8f0; }
+    .message-area { flex-grow: 1; overflow-y: auto; padding: 15px; background-color: #f0f2f5; display: flex; flex-direction: column; }
+    .message-input-area { padding: 15px; border-top: 1px solid #ddd; background-color: white; }
+    .message { max-width: 70%; padding: 10px 15px; border-radius: 20px; margin-bottom: 10px; clear: both; }
+    .message.sent { background-color: #bee3f8; align-self: flex-end; border-bottom-right-radius: 0; }
+    .message.received { background-color: white; align-self: flex-start; border-bottom-left-radius: 0; border: 1px solid #e2e8f0; }
+    .avatar { width: 40px; height: 40px; border-radius: 50%; margin-right: 10px; object-fit: cover; }
+    .hidden { display: none !important; }
+</style>
+
+<div class="container-fluid py-3 chat-container">
+    <div class="row h-100">
+        <!-- Sidebar: My Chats -->
+        <div class="col-md-4 h-100 mb-3 mb-md-0" id="sidebar">
+            <div class="chat-list shadow-sm">
+                <div class="chat-header">
+                    <h4>My Chats</h4>
+                    <div>
+                        <button class="btn btn-light btn-sm" data-bs-toggle="modal" data-bs-target="#searchModal">
+                            <i class="bi bi-search"></i> Search
+                        </button>
+                        <button class="btn btn-light btn-sm ms-2" data-bs-toggle="modal" data-bs-target="#groupModal">
+                            + Group
+                        </button>
+                        <a href="{% url 'logout' %}" class="btn btn-danger btn-sm ms-2">Logout</a>
+                    </div>
+                </div>
+                <div class="chat-items" id="chatListArea">
+                    <!-- Chats will be loaded here -->
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Area: Chat Box -->
+        <div class="col-md-8 h-100">
+            <div class="chat-box shadow-sm">
+                <!-- Empty State -->
+                <div id="emptyChatState" class="d-flex flex-column justify-content-center align-items-center h-100">
+                    <h2 class="text-muted" style="font-family: 'Work Sans', sans-serif;">Click on a user to start chatting</h2>
+                </div>
+
+                <!-- Active Chat State -->
+                <div id="activeChatState" class="hidden h-100 d-flex flex-column w-100">
+                    <div class="chat-header d-flex justify-content-between">
+                        <div class="d-flex align-items-center">
+                            <button class="btn btn-light d-md-none me-2" onclick="showSidebar()"><-</button>
+                            <h4 id="activeChatName" class="mb-0">Chat Name</h4>
+                        </div>
+                    </div>
+                    
+                    <div class="message-area" id="messageArea">
+                        <!-- Messages will be loaded here -->
+                    </div>
+
+                    <div class="message-input-area d-flex">
+                        <input type="text" id="messageInput" class="form-control me-2" placeholder="Enter a message..." autocomplete="off">
+                        <button class="btn btn-primary" onclick="sendMessage()">Send</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Search Modal -->
+<div class="modal fade" id="searchModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Search Users</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <div class="d-flex mb-3">
+            <input type="text" id="searchInput" class="form-control me-2" placeholder="Search by name or email">
+            <button class="btn btn-primary" onclick="searchUsers()">Go</button>
+        </div>
+        <div id="searchResults"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Group Chat Modal -->
+<div class="modal fade" id="groupModal" tabindex="-1" aria-hidden="true">
+  <div class="modal-dialog">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h5 class="modal-title">Create Group Chat</h5>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Close"></button>
+      </div>
+      <div class="modal-body">
+        <input type="text" id="groupNameInput" class="form-control mb-3" placeholder="Chat Name">
+        <div class="d-flex mb-3">
+            <input type="text" id="groupSearchInput" class="form-control me-2" placeholder="Add Users eg: John, Piyush">
+            <button class="btn btn-primary" onclick="searchUsersForGroup()">Go</button>
+        </div>
+        <div id="selectedUsersArea" class="mb-3 d-flex flex-wrap gap-2"></div>
+        <div id="groupSearchResults"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-primary" onclick="createGroupChat()">Create Chat</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+{% endblock %}
+
+{% block scripts %}
+<script>
+    const currentUserId = parseInt("{{ user.id|default:'0' }}", 10);
+    let activeChatId = null;
+    let messagePollingInterval = null;
+    let selectedGroupUsers = [];
+
+    document.addEventListener('DOMContentLoaded', () => {
+        fetchChats();
+        
+        // Handle Enter key for sending messages
+        document.getElementById('messageInput').addEventListener('keypress', function (e) {
+            if (e.key === 'Enter') {
+                sendMessage();
+            }
+        });
+    });
+
+    // Helper for API calls
+    async function apiCall(url, method = 'GET', body = null) {
+        const options = { method, headers: { 'Content-Type': 'application/json' } };
+        if (body) options.body = JSON.stringify(body);
+        const res = await fetch(url, options);
+        return res.json();
+    }
+
+    function getSender(chat) {
+        return chat.users[0]._id === currentUserId ? chat.users[1].name : chat.users[0].name;
+    }
+
+    // --- Chat List Logic ---
+    async function fetchChats() {
+        const chats = await apiCall('/api/chat/');
+        const container = document.getElementById('chatListArea');
+        container.innerHTML = '';
+        
+        chats.forEach(chat => {
+            const chatName = chat.isGroupChat ? chat.chatName : getSender(chat);
+            const latestMsg = chat.latestMessage ? `<small class="text-muted d-block text-truncate">${chat.latestMessage.sender.name}: ${chat.latestMessage.content}</small>` : '';
+            
+            const div = document.createElement('div');
+            div.className = `chat-item ${activeChatId === chat._id ? 'active' : ''}`;
+            div.onclick = () => selectChat(chat);
+            div.innerHTML = `
+                <div class="w-100">
+                    <strong>${chatName}</strong>
+                    ${latestMsg}
+                </div>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    // --- Search Users Logic ---
+    async function searchUsers() {
+        const query = document.getElementById('searchInput').value;
+        if (!query) return;
+        
+        const users = await apiCall(`/api/user/?search=${query}`);
+        const container = document.getElementById('searchResults');
+        container.innerHTML = '';
+        
+        users.forEach(user => {
+            const div = document.createElement('div');
+            div.className = 'chat-item';
+            div.onclick = () => {
+                accessChat(user._id);
+                const modal = bootstrap.Modal.getInstance(document.getElementById('searchModal'));
+                modal.hide();
+            };
+            div.innerHTML = `
+                <img src="${user.pic}" class="avatar">
+                <div>
+                    <strong>${user.name}</strong><br>
+                    <small>Email: ${user.email}</small>
+                </div>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    // --- Access/Create 1-on-1 Chat ---
+    async function accessChat(userId) {
+        const chat = await apiCall('/api/chat/access/', 'POST', { userId });
+        fetchChats();
+        selectChat(chat);
+    }
+
+    // --- Group Chat Logic ---
+    async function searchUsersForGroup() {
+        const query = document.getElementById('groupSearchInput').value;
+        if (!query) return;
+        
+        const users = await apiCall(`/api/user/?search=${query}`);
+        const container = document.getElementById('groupSearchResults');
+        container.innerHTML = '';
+        
+        users.forEach(user => {
+            const div = document.createElement('div');
+            div.className = 'chat-item';
+            div.onclick = () => addUserToGroup(user);
+            div.innerHTML = `
+                <img src="${user.pic}" class="avatar">
+                <div><strong>${user.name}</strong></div>
+            `;
+            container.appendChild(div);
+        });
+    }
+
+    function addUserToGroup(user) {
+        if (selectedGroupUsers.find(u => u._id === user._id)) return;
+        selectedGroupUsers.push(user);
+        renderSelectedGroupUsers();
+    }
+
+    function removeUserFromGroup(userId) {
+        selectedGroupUsers = selectedGroupUsers.filter(u => u._id !== userId);
+        renderSelectedGroupUsers();
+    }
+
+    function renderSelectedGroupUsers() {
+        const container = document.getElementById('selectedUsersArea');
+        container.innerHTML = '';
+        selectedGroupUsers.forEach(user => {
+            const badge = document.createElement('span');
+            badge.className = 'badge bg-primary d-flex align-items-center';
+            badge.innerHTML = `${user.name} <i class="ms-1" style="cursor:pointer;" onclick="removeUserFromGroup(${user._id})">x</i>`;
+            container.appendChild(badge);
+        });
+    }
+
+    async function createGroupChat() {
+        const name = document.getElementById('groupNameInput').value;
+        if (!name || selectedGroupUsers.length < 2) {
+            alert("Please provide a name and select at least 2 users.");
+            return;
+        }
+        const userIds = selectedGroupUsers.map(u => u._id);
+        const chat = await apiCall('/api/chat/group/', 'POST', { name, users: userIds });
+        
+        const modal = bootstrap.Modal.getInstance(document.getElementById('groupModal'));
+        modal.hide();
+        
+        fetchChats();
+        selectChat(chat);
+    }
+
+    // --- Active Chat Logic ---
+    function selectChat(chat) {
+        activeChatId = chat._id;
+        const chatName = chat.isGroupChat ? chat.chatName : getSender(chat);
+        
+        document.getElementById('emptyChatState').classList.add('hidden');
+        document.getElementById('activeChatState').classList.remove('hidden');
+        document.getElementById('activeChatState').classList.add('d-flex');
+        document.getElementById('activeChatName').innerText = chatName;
+        
+        if (window.innerWidth < 768) {
+            document.getElementById('sidebar').classList.add('d-none');
+        }
+
+        fetchChats(); // Update active state in list
+        fetchMessages();
+
+        // Start polling
+        if (messagePollingInterval) clearInterval(messagePollingInterval);
+        messagePollingInterval = setInterval(fetchMessages, 3000);
+    }
+
+    function showSidebar() {
+        document.getElementById('sidebar').classList.remove('d-none');
+        document.getElementById('activeChatState').classList.add('hidden');
+        document.getElementById('activeChatState').classList.remove('d-flex');
+        document.getElementById('emptyChatState').classList.remove('hidden');
+        activeChatId = null;
+        if (messagePollingInterval) clearInterval(messagePollingInterval);
+        fetchChats();
+    }
+
+    // --- Messaging Logic ---
+    async function fetchMessages() {
+        if (!activeChatId) return;
+        const messages = await apiCall(`/api/message/${activeChatId}/`);
+        renderMessages(messages);
+    }
+
+    function renderMessages(messages) {
+        const container = document.getElementById('messageArea');
+        
+        // Only re-render if the number of messages changed to avoid scroll jumping on every poll
+        // (A simple heuristic for this clone)
+        if (container.dataset.msgCount == messages.length) return;
+        container.dataset.msgCount = messages.length;
+        
+        container.innerHTML = '';
+        
+        let lastSenderId = null;
+
+        messages.forEach(msg => {
+            const isMe = msg.sender._id === currentUserId;
+            const div = document.createElement('div');
+            div.className = `message ${isMe ? 'sent' : 'received'}`;
+            
+            let nameSpan = '';
+            if (!isMe && lastSenderId !== msg.sender._id) {
+                nameSpan = `<div style="font-size: 0.75rem; font-weight: bold; margin-bottom: 2px;">${msg.sender.name}</div>`;
+            }
+            
+            div.innerHTML = `${nameSpan}${msg.content}`;
+            container.appendChild(div);
+            lastSenderId = msg.sender._id;
+        });
+
+        // Scroll to bottom
+        container.scrollTop = container.scrollHeight;
+    }
+
+    async function sendMessage() {
+        const input = document.getElementById('messageInput');
+        const content = input.value.trim();
+        if (!content || !activeChatId) return;
+        
+        input.value = '';
+        
+        // Optimistic UI update
+        const tempMsg = {
+            sender: { _id: currentUserId },
+            content: content
+        };
+        const container = document.getElementById('messageArea');
+        const isMe = true;
+        const div = document.createElement('div');
+        div.className = `message sent`;
+        div.innerHTML = tempMsg.content;
+        container.appendChild(div);
+        container.scrollTop = container.scrollHeight;
+        
+        await apiCall('/api/message/', 'POST', { content, chatId: activeChatId });
+        fetchMessages();
+        fetchChats(); // Update latest message in list
+    }
+</script>
+{% endblock %}
